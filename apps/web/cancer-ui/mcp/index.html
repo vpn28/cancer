@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | MCP</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Model Context Protocol</p>
+        <h1>MCP server</h1>
+        <p class="lede">
+          Cancer exposes a thin local MCP server for approved AI clients and IDE
+          integrations. It wraps the same workspace-scoped services used by the CLI and UI.
+        </p>
+        <div class="hero-actions">
+          <a href="/">Dashboard</a>
+          <a href="/ui/artifacts/">Artifacts</a>
+          <a href="/ui/agents/">Agent mode</a>
+          <a href="/ui/reports/">Reports</a>
+        </div>
+      </section>
+
+      <section class="status-grid">
+        <article>
+          <h2>Start</h2>
+          <p>Run <code>cancer mcp serve</code> from the workspace root.</p>
+        </article>
+        <article>
+          <h2>Safety</h2>
+          <p>Read-only tools are marked clearly. Approval-required tools stay gated.</p>
+        </article>
+        <article>
+          <h2>Tools</h2>
+          <p>Artifact profiling, static analysis, explanation, crashes, and reports are exposed.</p>
+        </article>
+        <article>
+          <h2>Docs</h2>
+          <p>See docs/mcp.md for protocol details and examples.</p>
+        </article>
+      </section>
+    </main>
+  </body>
+</html>

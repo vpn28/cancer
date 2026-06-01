@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Harness Generator</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Harness generation</p>
+        <h1 id="harness-title">Harnesses</h1>
+        <p class="lede">
+          Generate generic fuzzing harness templates for authorized local and
+          lab workflows, then inspect the generated source, README, and build
+          script.
+        </p>
+        <div class="hero-actions">
+          <a href="/ui/artifacts/">Artifacts</a>
+          <a href="/ui/explain/">Explain</a>
+          <a href="/">Home</a>
+        </div>
+      </section>
+
+      <section class="panel controls-panel">
+        <div class="controls-grid">
+          <label>
+            Artifact ID
+            <input id="artifact-id-input" type="text" placeholder="artifact id" />
+          </label>
+          <label>
+            Harness type
+            <select id="type-input">
+              <option value="file">File-input C</option>
+              <option value="stdin">Stdin C</option>
+              <option value="afl">AFL++ C</option>
+              <option value="libfuzzer">libFuzzer C++</option>
+              <option value="boofuzz">boofuzz Python</option>
+            </select>
+          </label>
+        </div>
+        <div class="hero-actions">
+          <button id="generate-button" class="action-button" type="button">Generate harness</button>
+          <button id="refresh-button" class="action-button" type="button">Refresh list</button>
+        </div>
+        <p id="harness-status" class="muted">Choose an artifact and generate a harness.</p>
+      </section>
+
+      <section class="harness-layout">
+        <article class="panel table-panel">
+          <h2 class="section-heading">Harness list</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Source</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="harnesses-body"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel card">
+          <h2>Harness detail</h2>
+          <div id="harness-detail" class="muted">Select a harness to inspect it.</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <h2 class="section-heading">Safe adaptation guidance</h2>
+        <pre id="harness-explanation" class="explain-pre">Generate or select a harness to see an evidence-first explanation.</pre>
+      </section>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const artifactIdInput = document.getElementById("artifact-id-input");
+      const typeInput = document.getElementById("type-input");
+      const statusNode = document.getElementById("harness-status");
+      const bodyNode = document.getElementById("harnesses-body");
+      const detailNode = document.getElementById("harness-detail");
+      const explanationNode = document.getElementById("harness-explanation");
+      const generateButton = document.getElementById("generate-button");
+      const refreshButton = document.getElementById("refresh-button");
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function renderDetail(harness) {
+        return `
+          <div class="detail-grid">
+            <div><strong>ID</strong><div>${harness.id}</div></div>
+            <div><strong>Artifact</strong><div>${harness.artifact_id}</div></div>
+            <div><strong>Type</strong><div>${harness.harness_type}</div></div>
+            <div><strong>Status</strong><div>${harness.status}</div></div>
+            <div><strong>Source</strong><div>${harness.path}</div></div>
+            <div><strong>README</strong><div>${harness.readme_path}</div></div>
+          </div>
+          <div class="hero-actions detail-actions">
+            <button class="action-button" type="button" data-explain-id="${harness.id}">Explain harness</button>
+            <a href="/harnesses/${harness.id}">API</a>
+          </div>
+          <h3 class="section-heading">Source code</h3>
+          <pre class="explain-pre">${escapeHtml(harness.source_text || "")}</pre>
+          <h3 class="section-heading">README</h3>
+          <pre class="explain-pre">${escapeHtml(harness.readme_text || "")}</pre>
+          <h3 class="section-heading">Build script</h3>
+          <pre class="explain-pre">${escapeHtml(harness.build_script_text || "")}</pre>
+        `;
+      }
+
+      function renderRows(items) {
+        if (!items.length) {
+          bodyNode.innerHTML = '<tr><td colspan="4" class="muted">No harnesses found.</td></tr>';
+          return;
+        }
+
+        bodyNode.innerHTML = items
+          .map(
+            (harness) => `
+              <tr>
+                <td><button class="link-button" type="button" data-harness-id="${harness.id}">${harness.harness_type}</button></td>
+                <td>${harness.status}</td>
+                <td><code>${harness.path}</code></td>
+                <td><a href="/harnesses/${harness.id}">API</a></td>
+              </tr>
+            `,
+          )
+          .join("");
+
+        bodyNode.querySelectorAll("button[data-harness-id]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const harnessId = button.getAttribute("data-harness-id");
+            loadDetail(harnessId).catch((error) => {
+              statusNode.textContent = error.message;
+            });
+          });
+        });
+      }
+
+      async function loadDetail(harnessId) {
+        const response = await fetch(`/harnesses/${harnessId}`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const harness = await response.json();
+        detailNode.innerHTML = renderDetail(harness);
+        detailNode.querySelectorAll("button[data-explain-id]").forEach((button) => {
+          button.addEventListener("click", () => explainHarness(button.getAttribute("data-explain-id")));
+        });
+      }
+
+      async function loadHarnesses() {
+        const artifactId = artifactIdInput.value.trim();
+        if (!artifactId) {
+          statusNode.textContent = "Provide an artifact id first.";
+          return;
+        }
+
+        statusNode.textContent = "Loading harnesses...";
+        const response = await fetch(`/artifacts/${artifactId}/harnesses`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const payload = await response.json();
+        const items = payload.items || payload;
+        statusNode.textContent = `${items.length} harness(es) loaded.`;
+        renderRows(items);
+        if (items.length) {
+          await loadDetail(items[0].id);
+        }
+      }
+
+      async function generateHarness() {
+        const artifactId = artifactIdInput.value.trim();
+        if (!artifactId) {
+          statusNode.textContent = "Provide an artifact id first.";
+          return;
+        }
+
+        statusNode.textContent = "Generating harness...";
+        const response = await fetch(`/artifacts/${artifactId}/harnesses`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: typeInput.value }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const harness = await response.json();
+        statusNode.textContent = `Generated ${harness.harness_type} harness ${harness.id}.`;
+        await loadHarnesses();
+        await loadDetail(harness.id);
+      }
+
+      async function explainHarness(harnessId) {
+        const response = await fetch(`/harnesses/${harnessId}/explain`, { method: "POST" });
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const note = await response.json();
+        explanationNode.textContent = note.rendered_text;
+      }
+
+      generateButton.addEventListener("click", () => generateHarness().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      refreshButton.addEventListener("click", () => loadHarnesses().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      artifactIdInput.value = params.get("artifact_id") || "";
+      typeInput.value = params.get("type") || "file";
+
+      if (artifactIdInput.value) {
+        loadHarnesses().catch((error) => {
+          statusNode.textContent = error.message;
+        });
+      }
+    </script>
+  </body>
+</html>

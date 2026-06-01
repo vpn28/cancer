@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Artifacts</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Workspace artifacts</p>
+        <h1>Artifact List</h1>
+        <p class="lede">
+          Files ingested into the current Cancer workspace. Select an artifact to
+          inspect hashes, paths, and type metadata.
+        </p>
+        <div class="hero-actions">
+          <a href="/">Home</a>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div id="artifact-list-status" class="muted">Loading artifacts...</div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Filename</th>
+                <th>Type</th>
+                <th>Size</th>
+                <th>SHA256</th>
+                <th>Created At</th>
+              </tr>
+            </thead>
+            <tbody id="artifact-list-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      const statusNode = document.getElementById("artifact-list-status");
+      const bodyNode = document.getElementById("artifact-list-body");
+
+      function shortHash(value) {
+        return value ? value.slice(0, 12) : "";
+      }
+
+      function formatSize(sizeBytes) {
+        if (sizeBytes < 1024) return `${sizeBytes} B`;
+        const units = ["KB", "MB", "GB"];
+        let size = sizeBytes / 1024;
+        let unitIndex = 0;
+        while (size >= 1024 && unitIndex < units.length - 1) {
+          size /= 1024;
+          unitIndex += 1;
+        }
+        return `${size.toFixed(size < 10 ? 1 : 0)} ${units[unitIndex]}`;
+      }
+
+      fetch("/artifacts")
+        .then((response) => response.json())
+        .then((artifacts) => {
+          if (!artifacts.length) {
+            statusNode.textContent = "No artifacts have been ingested yet.";
+            return;
+          }
+
+          statusNode.textContent = `${artifacts.length} artifact(s) loaded.`;
+          bodyNode.innerHTML = artifacts
+            .map(
+              (artifact) => `
+                <tr>
+                  <td><a href="/ui/artifacts/detail.html?id=${artifact.id}">${artifact.id.slice(0, 8)}</a></td>
+                  <td>${artifact.filename}</td>
+                  <td>${artifact.detected_type}</td>
+                  <td>${formatSize(artifact.size_bytes)}</td>
+                  <td><code>${shortHash(artifact.sha256)}</code></td>
+                  <td>${artifact.created_at}</td>
+                </tr>
+              `,
+            )
+            .join("");
+        })
+        .catch((error) => {
+          statusNode.textContent = `Failed to load artifacts: ${error.message}`;
+        });
+    </script>
+  </body>
+</html>

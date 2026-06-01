@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Artifact Detail</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Artifact detail</p>
+        <h1 id="artifact-title">Loading artifact...</h1>
+        <p class="lede">Basic metadata for the selected workspace artifact.</p>
+        <div class="hero-actions">
+          <a id="artifact-analysis-link" href="#">Analysis</a>
+          <a id="artifact-explain-link" href="#">Explain</a>
+          <a id="artifact-functions-link" href="#">Functions</a>
+          <a id="artifact-harnesses-link" href="#">Harnesses</a>
+          <a id="artifact-fuzz-link" href="#">Fuzz</a>
+          <a id="artifact-crashes-link" href="#">Crashes</a>
+          <a id="artifact-reports-link" href="#">Reports</a>
+          <a href="/ui/artifacts/">Back to list</a>
+          <a href="/">Home</a>
+        </div>
+      </section>
+
+      <section id="artifact-detail" class="artifact-grid"></section>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const artifactId = params.get("id");
+      const titleNode = document.getElementById("artifact-title");
+      const detailNode = document.getElementById("artifact-detail");
+      const analysisLink = document.getElementById("artifact-analysis-link");
+      const explainLink = document.getElementById("artifact-explain-link");
+      const functionsLink = document.getElementById("artifact-functions-link");
+      const harnessesLink = document.getElementById("artifact-harnesses-link");
+      const fuzzLink = document.getElementById("artifact-fuzz-link");
+      const crashesLink = document.getElementById("artifact-crashes-link");
+      const reportsLink = document.getElementById("artifact-reports-link");
+
+      function renderCard(title, value) {
+        return `
+          <article class="panel card">
+            <h2>${title}</h2>
+            <p>${value}</p>
+          </article>
+        `;
+      }
+
+      if (!artifactId) {
+        titleNode.textContent = "Artifact ID missing";
+        detailNode.innerHTML = renderCard("Error", "No artifact id was provided in the URL.");
+        analysisLink.setAttribute("href", "/ui/analysis/");
+        explainLink.setAttribute("href", "/ui/explain/");
+        functionsLink.setAttribute("href", "/ui/functions/");
+        harnessesLink.setAttribute("href", "/ui/harnesses/");
+        fuzzLink.setAttribute("href", "/ui/fuzz/");
+        crashesLink.setAttribute("href", "/ui/crashes/");
+        reportsLink.setAttribute("href", "/ui/reports/");
+      } else {
+        analysisLink.setAttribute("href", `/ui/analysis/?id=${artifactId}`);
+        explainLink.setAttribute("href", `/ui/explain/?id=${artifactId}`);
+        functionsLink.setAttribute("href", `/ui/functions/?artifact_id=${artifactId}`);
+        harnessesLink.setAttribute("href", `/ui/harnesses/?artifact_id=${artifactId}`);
+        fuzzLink.setAttribute("href", `/ui/fuzz/?artifact_id=${artifactId}`);
+        crashesLink.setAttribute("href", `/ui/crashes/?artifact_id=${artifactId}`);
+        reportsLink.setAttribute("href", `/ui/reports/?artifact_id=${artifactId}`);
+        fetch(`/artifacts/${artifactId}`)
+          .then((response) => {
+            if (!response.ok) {
+              throw new Error(`Request failed with status ${response.status}`);
+            }
+            return response.json();
+          })
+          .then((artifact) => {
+            titleNode.textContent = artifact.filename;
+            detailNode.innerHTML = [
+              renderCard("Basic metadata", `Type: ${artifact.detected_type}<br>Size: ${artifact.size_bytes} bytes`),
+              renderCard("Hashes", `SHA256: <code>${artifact.sha256}</code><br>SHA1: <code>${artifact.sha1}</code><br>MD5: <code>${artifact.md5}</code>`),
+              renderCard("Paths", `Original: <code>${artifact.original_path}</code><br>Workspace: <code>${artifact.workspace_path}</code>`),
+              renderCard("Created", artifact.created_at),
+            ].join("");
+          })
+          .catch((error) => {
+            titleNode.textContent = "Artifact not available";
+            detailNode.innerHTML = renderCard("Error", error.message);
+          });
+      }
+    </script>
+  </body>
+</html>

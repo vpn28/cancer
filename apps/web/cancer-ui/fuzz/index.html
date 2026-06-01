@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Fuzz Campaigns</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Fuzz runner</p>
+        <h1 id="campaign-title">Fuzz campaigns</h1>
+        <p class="lede">
+          Create and manage local AFL++ fuzzing campaigns for workspace artifacts
+          and harnesses. Start only after reviewing the safety warning.
+        </p>
+        <div class="hero-actions">
+          <a href="/ui/artifacts/">Artifacts</a>
+          <a href="/ui/harnesses/">Harnesses</a>
+          <a href="/ui/crashes/">Crashes</a>
+          <a href="/ui/reports/">Reports</a>
+          <a href="/">Home</a>
+        </div>
+      </section>
+
+      <section class="panel controls-panel">
+        <div class="controls-grid">
+          <label>
+            Artifact ID
+            <input id="artifact-id-input" type="text" placeholder="artifact id" />
+          </label>
+          <label>
+            Harness ID
+            <input id="harness-id-input" type="text" placeholder="harness id" />
+          </label>
+          <label>
+            Engine
+            <select id="engine-input">
+              <option value="afl++">afl++</option>
+              <option value="libfuzzer">libFuzzer</option>
+              <option value="boofuzz">boofuzz</option>
+            </select>
+          </label>
+          <label>
+            Timeout seconds
+            <input id="timeout-input" type="number" min="1" value="3600" />
+          </label>
+        </div>
+        <div class="hero-actions">
+          <button id="create-button" class="action-button" type="button">Create campaign</button>
+          <button id="refresh-button" class="action-button" type="button">Refresh list</button>
+        </div>
+        <p id="campaign-status" class="muted">Choose an artifact and harness to create a campaign.</p>
+      </section>
+
+      <section class="harness-layout">
+        <article class="panel table-panel">
+          <h2 class="section-heading">Campaign list</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Campaign</th>
+                  <th>Status</th>
+                  <th>Engine</th>
+                  <th>Crashes</th>
+                  <th>Hangs</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="campaigns-body"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel card">
+          <h2>Campaign detail</h2>
+          <div id="campaign-detail" class="muted">Select a campaign to inspect it.</div>
+        </article>
+      </section>
+
+      <section class="panel">
+        <h2 class="section-heading">Safety warning</h2>
+        <p class="muted">
+          Start campaigns only for authorized local or lab fuzzing. Do not target
+          public systems or unowned hosts.
+        </p>
+      </section>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const artifactIdInput = document.getElementById("artifact-id-input");
+      const harnessIdInput = document.getElementById("harness-id-input");
+      const engineInput = document.getElementById("engine-input");
+      const timeoutInput = document.getElementById("timeout-input");
+      const statusNode = document.getElementById("campaign-status");
+      const bodyNode = document.getElementById("campaigns-body");
+      const detailNode = document.getElementById("campaign-detail");
+      const createButton = document.getElementById("create-button");
+      const refreshButton = document.getElementById("refresh-button");
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function renderDetail(campaign) {
+        return `
+          <div class="detail-grid">
+            <div><strong>ID</strong><div>${campaign.id}</div></div>
+            <div><strong>Artifact</strong><div>${campaign.artifact_id}</div></div>
+            <div><strong>Harness</strong><div>${campaign.harness_id}</div></div>
+            <div><strong>Engine</strong><div>${campaign.engine}</div></div>
+            <div><strong>Status</strong><div>${campaign.status}</div></div>
+            <div><strong>PID</strong><div>${campaign.pid ?? "none"}</div></div>
+            <div><strong>Corpus</strong><div>${campaign.corpus_path}</div></div>
+            <div><strong>Output</strong><div>${campaign.output_path}</div></div>
+            <div><strong>Logs</strong><div>${campaign.log_path}</div></div>
+            <div><strong>Execs/sec</strong><div>${campaign.execs_per_second}</div></div>
+            <div><strong>Crashes</strong><div>${campaign.crashes}</div></div>
+            <div><strong>Hangs</strong><div>${campaign.hangs}</div></div>
+          </div>
+          <div class="hero-actions detail-actions">
+            <button class="action-button" type="button" data-run-id="${campaign.id}">Start</button>
+            <button class="action-button" type="button" data-stop-id="${campaign.id}">Stop</button>
+            <a href="/ui/crashes/?campaign_id=${campaign.id}">Crash triage</a>
+            <a href="/ui/reports/?artifact_id=${campaign.artifact_id}">Reports</a>
+            <a href="/fuzz/campaigns/${campaign.id}">API</a>
+          </div>
+          <h3 class="section-heading">Log tail</h3>
+          <pre class="explain-pre">${escapeHtml(campaign.log_excerpt || "")}</pre>
+        `;
+      }
+
+      function renderRows(items) {
+        if (!items.length) {
+          bodyNode.innerHTML = '<tr><td colspan="6" class="muted">No campaigns found.</td></tr>';
+          return;
+        }
+
+        bodyNode.innerHTML = items
+          .map(
+            (campaign) => `
+              <tr>
+                <td><button class="link-button" type="button" data-campaign-id="${campaign.id}">${campaign.id.slice(0, 8)}</button></td>
+                <td>${campaign.status}</td>
+                <td>${campaign.engine}</td>
+                <td>${campaign.crashes}</td>
+                <td>${campaign.hangs}</td>
+                <td><a href="/fuzz/campaigns/${campaign.id}">API</a></td>
+              </tr>
+            `,
+          )
+          .join("");
+
+        bodyNode.querySelectorAll("button[data-campaign-id]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const campaignId = button.getAttribute("data-campaign-id");
+            loadDetail(campaignId).catch((error) => {
+              statusNode.textContent = error.message;
+            });
+          });
+        });
+      }
+
+      async function loadDetail(campaignId) {
+        const response = await fetch(`/fuzz/campaigns/${campaignId}`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const campaign = await response.json();
+        detailNode.innerHTML = renderDetail(campaign);
+        detailNode.querySelectorAll("button[data-run-id]").forEach((button) => {
+          button.addEventListener("click", () => runCampaign(button.getAttribute("data-run-id")));
+        });
+        detailNode.querySelectorAll("button[data-stop-id]").forEach((button) => {
+          button.addEventListener("click", () => stopCampaign(button.getAttribute("data-stop-id")));
+        });
+      }
+
+      async function loadCampaigns() {
+        const artifactId = artifactIdInput.value.trim();
+        const query = new URLSearchParams();
+        if (artifactId) {
+          query.set("artifact_id", artifactId);
+        }
+
+        statusNode.textContent = "Loading campaigns...";
+        const response = await fetch(`/fuzz/campaigns${query.toString() ? `?${query.toString()}` : ""}`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const payload = await response.json();
+        const items = payload.items || payload;
+        statusNode.textContent = `${items.length} campaign(s) loaded.`;
+        renderRows(items);
+        if (items.length) {
+          await loadDetail(items[0].id);
+        }
+      }
+
+      async function createCampaign() {
+        const artifactId = artifactIdInput.value.trim();
+        const harnessId = harnessIdInput.value.trim();
+        if (!artifactId || !harnessId) {
+          statusNode.textContent = "Provide an artifact id and harness id first.";
+          return;
+        }
+
+        statusNode.textContent = "Creating campaign...";
+        const response = await fetch("/fuzz/campaigns", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            artifact_id: artifactId,
+            harness_id: harnessId,
+            engine: engineInput.value,
+            timeout_seconds: Number(timeoutInput.value || 3600),
+          }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const campaign = await response.json();
+        statusNode.textContent = `Created campaign ${campaign.id}.`;
+        await loadCampaigns();
+        await loadDetail(campaign.id);
+      }
+
+      async function runCampaign(campaignId) {
+        if (!window.confirm("Starting this campaign will fuzz only your local workspace artifact. Continue?")) {
+          return;
+        }
+
+        const response = await fetch(`/fuzz/campaigns/${campaignId}/run`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ confirm: true }),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const campaign = await response.json();
+        statusNode.textContent = `Campaign ${campaign.id} is running.`;
+        await loadCampaigns();
+        await loadDetail(campaign.id);
+      }
+
+      async function stopCampaign(campaignId) {
+        const response = await fetch(`/fuzz/campaigns/${campaignId}/stop`, { method: "POST" });
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const campaign = await response.json();
+        statusNode.textContent = `Campaign ${campaign.id} stopped.`;
+        await loadCampaigns();
+        await loadDetail(campaign.id);
+      }
+
+      createButton.addEventListener("click", () => createCampaign().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      refreshButton.addEventListener("click", () => loadCampaigns().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      artifactIdInput.value = params.get("artifact_id") || "";
+      harnessIdInput.value = params.get("harness_id") || "";
+      engineInput.value = params.get("engine") || "afl++";
+      timeoutInput.value = params.get("timeout_seconds") || "3600";
+
+      if (artifactIdInput.value || harnessIdInput.value) {
+        loadCampaigns().catch((error) => {
+          statusNode.textContent = error.message;
+        });
+      }
+    </script>
+  </body>
+</html>

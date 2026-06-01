@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Explain</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Evidence-first explanation</p>
+        <h1 id="explain-title">Artifact explanation</h1>
+        <p class="lede">
+          Generate or review evidence-first LLM notes for an artifact. The model
+          response is cached by object, prompt type, and input hash.
+        </p>
+        <div class="hero-actions">
+          <a href="/ui/artifacts/">Back to artifacts</a>
+          <a href="/ui/analysis/">Analysis</a>
+          <a href="/">Home</a>
+          <button id="artifact-explain-button" class="action-button" type="button">Explain artifact</button>
+          <button id="risk-explain-button" class="action-button" type="button">Explain risk</button>
+        </div>
+      </section>
+
+      <section class="artifact-grid">
+        <article class="panel card">
+          <h2>Rendered explanation</h2>
+          <pre id="explain-rendered" class="explain-pre">No explanation loaded yet.</pre>
+        </article>
+        <article class="panel card">
+          <h2>Current note</h2>
+          <p id="explain-summary">No note loaded yet.</p>
+        </article>
+      </section>
+
+      <section class="panel">
+        <h2 class="section-heading">Saved notes</h2>
+        <div id="explain-notes" class="pre-list">No notes loaded yet.</div>
+      </section>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const artifactId = params.get("id");
+      const functionId = params.get("function_id");
+      const titleNode = document.getElementById("explain-title");
+      const renderedNode = document.getElementById("explain-rendered");
+      const summaryNode = document.getElementById("explain-summary");
+      const notesNode = document.getElementById("explain-notes");
+      const artifactButton = document.getElementById("artifact-explain-button");
+      const riskButton = document.getElementById("risk-explain-button");
+
+      if (functionId) {
+        artifactButton.textContent = "Explain function";
+        riskButton.style.display = "none";
+      }
+
+      function renderNote(note) {
+        return `${note.rendered_text}\n\nConfidence: ${note.confidence}\nPrompt type: ${note.prompt_type}`;
+      }
+
+      function renderNotes(notes) {
+        if (!notes.length) {
+          return "<span class=\"muted\">No saved notes yet.</span>";
+        }
+        return notes
+          .map(
+            (note) => `
+              <article class="panel note-card">
+                <h3>${note.prompt_type}</h3>
+                <p><strong>Confidence:</strong> ${note.confidence}</p>
+                <pre class="explain-pre">${note.rendered_text}</pre>
+              </article>
+            `,
+          )
+          .join("");
+      }
+
+      async function loadNotes() {
+        if (!artifactId && !functionId) {
+          titleNode.textContent = functionId ? "Function ID missing" : "Artifact ID missing";
+          renderedNode.textContent = functionId
+            ? "No function id was provided in the URL."
+            : "No artifact id was provided in the URL.";
+          summaryNode.textContent = "No selection available.";
+          artifactButton.disabled = true;
+          riskButton.disabled = true;
+          return;
+        }
+
+        const objectType = functionId ? "function" : "artifact";
+        const objectId = functionId || artifactId;
+        const response = await fetch(`/explain/notes/${objectType}/${objectId}`);
+        if (!response.ok) {
+          notesNode.textContent = "Unable to load notes.";
+          return;
+        }
+
+        const notes = await response.json();
+        notesNode.innerHTML = renderNotes(notes);
+
+        if (notes.length) {
+          renderedNode.textContent = notes[0].rendered_text;
+          summaryNode.textContent = `Latest note: ${notes[0].prompt_type} (${notes[0].confidence})`;
+          titleNode.textContent = `Explanation for ${objectId.slice(0, 8)}`;
+        }
+      }
+
+      async function runExplanation(promptType) {
+        const objectType = functionId ? "function" : "artifact";
+        const objectId = functionId || artifactId;
+        if (!objectId) return;
+        const endpoint = objectType === "function" ? `/explain/function/${objectId}` : `/explain/artifact/${objectId}`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: objectType === "artifact" ? JSON.stringify({ prompt_type: promptType }) : undefined,
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const note = await response.json();
+        renderedNode.textContent = note.rendered_text;
+        summaryNode.textContent = `Latest note: ${note.prompt_type} (${note.confidence})`;
+        await loadNotes();
+      }
+
+      artifactButton.addEventListener("click", () => runExplanation("artifact").catch((error) => {
+        summaryNode.textContent = error.message;
+      }));
+
+      riskButton.addEventListener("click", () => runExplanation("risk").catch((error) => {
+        summaryNode.textContent = error.message;
+      }));
+
+      loadNotes().catch((error) => {
+        summaryNode.textContent = error.message;
+      });
+    </script>
+  </body>
+</html>

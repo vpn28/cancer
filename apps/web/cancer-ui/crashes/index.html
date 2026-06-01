@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cancer | Crash Triage</title>
+    <link rel="stylesheet" href="/ui/style.css" />
+  </head>
+  <body>
+    <main class="page-shell page-shell--wide">
+      <section class="hero">
+        <p class="eyebrow">Crash triage</p>
+        <h1 id="crash-title">Crash records</h1>
+        <p class="lede">
+          Import crash and hang candidates from fuzz campaign output, deduplicate
+          them, and inspect evidence-first notes.
+        </p>
+        <div class="hero-actions">
+          <a href="/ui/fuzz/">Fuzz campaigns</a>
+          <a href="/ui/harnesses/">Harnesses</a>
+          <a href="/ui/artifacts/">Artifacts</a>
+          <a href="/ui/reports/">Reports</a>
+          <a href="/">Home</a>
+        </div>
+      </section>
+
+      <section class="panel controls-panel">
+        <div class="controls-grid">
+          <label>
+            Campaign ID
+            <input id="campaign-id-input" type="text" placeholder="campaign id" />
+          </label>
+          <label>
+            Filter campaign
+            <input id="filter-campaign-input" type="text" placeholder="optional campaign id" />
+          </label>
+        </div>
+        <div class="hero-actions">
+          <button id="import-button" class="action-button" type="button">Import crashes</button>
+          <button id="refresh-button" class="action-button" type="button">Refresh list</button>
+        </div>
+        <p id="crash-status" class="muted">Import from a fuzz campaign or refresh the list.</p>
+      </section>
+
+      <section class="harness-layout">
+        <article class="panel table-panel">
+          <h2 class="section-heading">Crash list</h2>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Crash</th>
+                  <th>Group</th>
+                  <th>Kind</th>
+                  <th>Severity</th>
+                  <th>Signal</th>
+                  <th>Campaign</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="crashes-body"></tbody>
+            </table>
+          </div>
+        </article>
+
+        <article class="panel card">
+          <h2>Crash detail</h2>
+          <div id="crash-detail" class="muted">Select a crash to inspect it.</div>
+        </article>
+      </section>
+    </main>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const campaignIdInput = document.getElementById("campaign-id-input");
+      const filterCampaignInput = document.getElementById("filter-campaign-input");
+      const importButton = document.getElementById("import-button");
+      const refreshButton = document.getElementById("refresh-button");
+      const statusNode = document.getElementById("crash-status");
+      const bodyNode = document.getElementById("crashes-body");
+      const detailNode = document.getElementById("crash-detail");
+
+      function escapeHtml(value) {
+        return String(value)
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;");
+      }
+
+      function renderDetail(crash) {
+        return `
+          <div class="detail-grid">
+            <div><strong>ID</strong><div>${crash.id}</div></div>
+            <div><strong>Campaign</strong><div>${crash.campaign_id}</div></div>
+            <div><strong>Group</strong><div>${crash.dedup_group}</div></div>
+            <div><strong>Kind</strong><div>${crash.crash_kind}</div></div>
+            <div><strong>Severity</strong><div>${crash.severity_hint}</div></div>
+            <div><strong>Signal</strong><div>${crash.signal || "none"}</div></div>
+            <div><strong>Dedup</strong><div>${crash.dedup_group}</div></div>
+            <div><strong>Reproducible</strong><div>${crash.reproducible}</div></div>
+            <div><strong>Suspected type</strong><div>${crash.suspected_type}</div></div>
+            <div><strong>Stack hash</strong><div>${crash.stack_hash || "none"}</div></div>
+            <div><strong>Input</strong><div>${crash.input_path}</div></div>
+          </div>
+          <div class="hero-actions detail-actions">
+            <button class="action-button" type="button" data-explain-id="${crash.id}">Explain</button>
+            <a href="/crashes/${crash.id}">API</a>
+            <a href="/ui/reports/?crash_id=${crash.id}">Report</a>
+          </div>
+          <h3 class="section-heading">Notes</h3>
+          <pre class="explain-pre">${escapeHtml(crash.notes || "")}</pre>
+          <h3 class="section-heading">LLM explanation</h3>
+          <pre class="explain-pre" data-explanation-output>${escapeHtml(crash.explanation || "")}</pre>
+          <h3 class="section-heading">Log excerpt</h3>
+          <pre class="explain-pre">${escapeHtml(crash.log_excerpt || "")}</pre>
+        `;
+      }
+
+      function renderRows(items) {
+        if (!items.length) {
+          bodyNode.innerHTML = '<tr><td colspan="7" class="muted">No crash records found.</td></tr>';
+          return;
+        }
+
+        bodyNode.innerHTML = items
+          .map(
+            (crash) => `
+              <tr>
+                <td><button class="link-button" type="button" data-crash-id="${crash.id}">${crash.id.slice(0, 8)}</button></td>
+                <td>${crash.dedup_group.slice(0, 8)}</td>
+                <td>${crash.crash_kind}</td>
+                <td>${crash.severity_hint}</td>
+                <td>${crash.signal || "none"}</td>
+                <td>${crash.campaign_id.slice(0, 8)}</td>
+                <td><a href="/crashes/${crash.id}">API</a></td>
+              </tr>
+            `,
+          )
+          .join("");
+
+        bodyNode.querySelectorAll("button[data-crash-id]").forEach((button) => {
+          button.addEventListener("click", () => {
+            const crashId = button.getAttribute("data-crash-id");
+            loadDetail(crashId).catch((error) => {
+              statusNode.textContent = error.message;
+            });
+          });
+        });
+      }
+
+      async function explainCrash(crashId) {
+        const response = await fetch(`/explain/crash/${crashId}`, { method: "POST" });
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        return response.json();
+      }
+
+      async function loadDetail(crashId) {
+        const response = await fetch(`/crashes/${crashId}`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const crash = await response.json();
+        try {
+          const note = await explainCrash(crashId);
+          crash.explanation = note.rendered_text || "";
+        } catch (error) {
+          statusNode.textContent = error.message;
+        }
+        detailNode.innerHTML = renderDetail(crash);
+        detailNode.querySelectorAll("button[data-explain-id]").forEach((button) => {
+          button.addEventListener("click", () => {
+            explainCrash(button.getAttribute("data-explain-id")).then((note) => {
+              const explanationNode = detailNode.querySelector("[data-explanation-output]");
+              if (explanationNode) {
+                explanationNode.textContent = note.rendered_text;
+              }
+            }).catch((error) => {
+              statusNode.textContent = error.message;
+            });
+          });
+        });
+      }
+
+      async function loadCrashes() {
+        const campaignId = filterCampaignInput.value.trim();
+        const query = new URLSearchParams();
+        if (campaignId) {
+          query.set("campaign_id", campaignId);
+        }
+
+        statusNode.textContent = "Loading crash records...";
+        const response = await fetch(`/crashes${query.toString() ? `?${query.toString()}` : ""}`);
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const payload = await response.json();
+        const items = payload.items || payload;
+        statusNode.textContent = `${items.length} crash record(s) loaded.`;
+        renderRows(items);
+        if (items.length) {
+          await loadDetail(items[0].id);
+        }
+      }
+
+      async function importCrashes() {
+        const campaignId = campaignIdInput.value.trim();
+        if (!campaignId) {
+          statusNode.textContent = "Provide a campaign id first.";
+          return;
+        }
+
+        statusNode.textContent = "Importing crash records...";
+        const response = await fetch(`/crashes/import?campaign_id=${encodeURIComponent(campaignId)}`, {
+          method: "POST",
+        });
+
+        if (!response.ok) {
+          throw new Error(`Request failed with status ${response.status}`);
+        }
+
+        const payload = await response.json();
+        statusNode.textContent = `Imported ${payload.imported_count} crash record(s).`;
+        filterCampaignInput.value = campaignId;
+        await loadCrashes();
+      }
+
+      importButton.addEventListener("click", () => importCrashes().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      refreshButton.addEventListener("click", () => loadCrashes().catch((error) => {
+        statusNode.textContent = error.message;
+      }));
+
+      campaignIdInput.value = params.get("campaign_id") || "";
+      filterCampaignInput.value = params.get("campaign_id") || "";
+
+      loadCrashes().catch((error) => {
+        statusNode.textContent = error.message;
+      });
+    </script>
+  </body>
+</html>
