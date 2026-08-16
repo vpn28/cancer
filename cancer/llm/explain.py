@@ -14,10 +14,10 @@ from cancer.core.crashes import crash_log_excerpt, get_crash
 from cancer.core.harnesses import get_harness, load_harness_files
 from cancer.core.database import session_for
 from cancer.core.functions import get_function
-from cancer.core.models import AnalysisResult, Artifact, Crash, Function, Harness, LLMNote
+from cancer.core.models import AnalysisResult, Artifact, Crash, Function, Harness, LLMNote, PatchDiff
 from cancer.llm.formatting import render_explanation
 from cancer.llm.gateway import LLMProviderError, get_llm_provider
-from cancer.llm.prompts import build_artifact_messages, build_crash_messages, build_function_messages, build_harness_messages
+from cancer.llm.prompts import build_artifact_messages, build_crash_messages, build_diff_messages, build_function_messages, build_harness_messages
 from cancer.llm.schemas import LLMExplanationPayload, LLMMessage
 
 
@@ -396,3 +396,124 @@ def render_note(note: LLMNote) -> str:
 
 def note_to_read(note: LLMNote) -> dict[str, Any]:
     return _serialize_note(note, render_note(note))
+
+
+# ---------------------------------------------------------------------------
+# Diff explanation
+# ---------------------------------------------------------------------------
+
+
+def explain_diff(settings: Settings, diff_id: str) -> LLMNote:
+    """Generate an evidence-first patch diff explanation and persist it."""
+    from cancer.core.diff import get_diff, _persist_diff  # avoid circular import
+
+    diff = get_diff(settings, diff_id)
+    if diff is None:
+        raise LookupError(f"Diff not found: {diff_id}")
+    if diff.status not in ("completed",):
+        raise ValueError(f"Diff must be in 'completed' status before explaining (current: {diff.status})")
+
+    old_artifact = get_artifact(settings, diff.old_artifact_id)
+    new_artifact = get_artifact(settings, diff.new_artifact_id)
+    if old_artifact is None:
+        raise LookupError(f"Old artifact not found: {diff.old_artifact_id}")
+    if new_artifact is None:
+        raise LookupError(f"New artifact not found: {diff.new_artifact_id}")
+
+    context: dict[str, Any] = {
+        "diff_id": diff.id,
+        "old_artifact": old_artifact.filename,
+        "new_artifact": new_artifact.filename,
+        "changed_functions": diff.changed_function_count,
+        "added_functions": diff.added_function_count,
+        "removed_functions": diff.removed_function_count,
+        "risk_delta": diff.risk_delta,
+        "root_cause_candidates": diff.root_cause_candidates[:5],
+        "changed_strings": diff.changed_strings[:20],
+        "added_imports": diff.added_imports[:15],
+        "removed_imports": diff.removed_imports[:15],
+    }
+    input_hash = _compute_input_hash(context)
+
+    cached = _find_cached_note(settings, "diff", diff.id, "diff", input_hash)
+    if cached is not None:
+        return cached
+
+    system_prompt, user_prompt = build_diff_messages(diff, old_artifact, new_artifact)
+
+    # Try LLM; fall back gracefully
+    provider = get_llm_provider(settings)
+    try:
+        raw_response = provider.complete(
+            [
+                LLMMessage(role="system", content=system_prompt),
+                LLMMessage(role="user", content=user_prompt),
+            ]
+        )
+        payload = _parse_explanation(raw_response)
+    except (LLMProviderError, RuntimeError, ValueError):
+        fallback = _fallback_diff_explanation(diff, old_artifact, new_artifact)
+        raw_response = ""
+        payload = fallback
+
+    note = LLMNote(
+        object_type="diff",
+        object_id=diff.id,
+        prompt_type="diff",
+        input_hash=input_hash,
+        hypothesis=payload.hypothesis,
+        evidence=payload.evidence,
+        missing_evidence=payload.missing_evidence,
+        confidence=payload.confidence,
+        safe_next_steps=payload.safe_next_steps,
+        raw_response=raw_response,
+    )
+    note = _persist_note(settings, note)
+
+    # Store llm_note_id back on the diff
+    if diff.llm_note_id != note.id:
+        diff.llm_note_id = note.id
+        diff.touch()
+        _persist_diff(settings, diff)
+
+    return note
+
+
+def _fallback_diff_explanation(diff: PatchDiff, old_artifact: Artifact, new_artifact: Artifact) -> LLMExplanationPayload:
+    candidates = [c.get("name", "unknown") for c in diff.root_cause_candidates[:3]]
+    evidence = [
+        f"Old artifact: {old_artifact.filename}",
+        f"New artifact: {new_artifact.filename}",
+        f"Changed functions: {diff.changed_function_count}",
+        f"Added functions: {diff.added_function_count}",
+        f"Removed functions: {diff.removed_function_count}",
+        f"Risk delta: {diff.risk_delta:+d}",
+    ]
+    if candidates:
+        evidence.append(f"Top root-cause candidates: {', '.join(candidates)}")
+    if diff.changed_strings:
+        evidence.append(f"Changed strings (sample): {', '.join(diff.changed_strings[:3])}")
+    if diff.added_imports:
+        evidence.append(f"Added imports: {', '.join(diff.added_imports[:5])}")
+    if diff.removed_imports:
+        evidence.append(f"Removed imports: {', '.join(diff.removed_imports[:5])}")
+    return LLMExplanationPayload(
+        hypothesis=(
+            f"The patch between {old_artifact.filename} and {new_artifact.filename} "
+            f"likely addresses changes in {diff.changed_function_count} function(s). "
+            f"Root-cause candidates (requires manual validation): {', '.join(candidates) if candidates else 'none identified'}."
+        ),
+        evidence=evidence,
+        missing_evidence=[
+            "LLM provider disabled; this is a deterministic fallback summary.",
+            "Decompiled comparison not available without Ghidra.",
+            "Exploit risk cannot be assessed from this evidence alone.",
+        ],
+        confidence="low",
+        safe_next_steps=[
+            "Review each root-cause candidate function manually.",
+            "Run Ghidra analysis on both artifacts for decompiled diff.",
+            "Build and run a harness against the patched version.",
+            "Generate a report to document evidence.",
+        ],
+    )

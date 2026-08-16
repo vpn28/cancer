@@ -1,9 +1,16 @@
 services:
   api:
     build: .
+    command: ["cancer", "api", "serve", "--host", "0.0.0.0", "--port", "8000"]
     ports:
       - "8000:8000"
     environment:
-      CANCER_WORKSPACE_ROOT: /workspace
+      CANCER_WORKSPACE: /workspace
     volumes:
-      - ./:/workspace
+      - ./workspace:/workspace:cached
+
+# Notes:
+# - Do not put secrets into images.
+# - Mount a local workspace into /workspace so .cancer/ is created on the host.
+# - Optional host-mounted tools for research workflows include AFL++, radare2/rabin2,
+#   Ghidra, checksec, gdb/lldb, and other local-only binary analysis tools.

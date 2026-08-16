@@ -70,7 +70,51 @@ class FunctionRead(BaseModel):
     referenced_strings: list[str]
     suspicious_indicators: list[str]
     risk_score: int
+    source: str = "basic"
+    decompiled_path: str | None = None
+    decompiled_preview: str | None = None
+    callers: list[str] = []
+    callees: list[str] = []
+    xrefs_from: list[str] = []
+    xrefs_to: list[str] = []
+    ghidra_status: str = "not_run"
+    ghidra_warnings: list[str] = []
     created_at: datetime
+
+
+class FunctionDecompiledRead(BaseModel):
+    function_id: str
+    artifact_id: str
+    decompiled_path: str | None = None
+    decompiled_preview: str | None = None
+    decompiled_text: str | None = None
+    source: str = "basic"
+    callers: list[str] = []
+    callees: list[str] = []
+    xrefs_from: list[str] = []
+    xrefs_to: list[str] = []
+    ghidra_status: str = "not_run"
+    ghidra_warnings: list[str] = []
+
+
+class GhidraStatusRead(BaseModel):
+    enabled: bool
+    configured: bool
+    available: bool
+    ghidra_home: str | None = None
+    headless_path: str | None = None
+    timeout_seconds: int
+    warnings: list[str] = []
+
+
+class GhidraAnalysisRead(BaseModel):
+    ok: bool
+    warnings: list[str] = []
+    exports: dict[str, object] = {}
+    command: list[str] = []
+    stdout: str = ""
+    stderr: str = ""
+    log_path: str
 
 
 class FunctionCollectionRead(BaseModel):
@@ -217,6 +261,7 @@ class ReportGenerateRequest(BaseModel):
     artifact_id: str | None = None
     crash_id: str | None = None
     finding_id: str | None = None
+    diff_id: str | None = None
     format: ReportFormat = "markdown"
 
 
@@ -324,6 +369,60 @@ class LLMNoteRead(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     service: str
+    version: str | None = None
+
+
+class CallGraphNodeRead(BaseModel):
+    id: str
+    name: str
+    address: str = ""
+    risk_score: int = 0
+    source: str = "basic"
+    has_decompiled: bool = False
+    suspicious_indicators: list[str] = []
+
+
+class CallGraphEdgeRead(BaseModel):
+    source: str
+    target: str
+    kind: str = "call"
+
+
+class CallGraphRead(BaseModel):
+    artifact_id: str
+    nodes: list[CallGraphNodeRead] = []
+    edges: list[CallGraphEdgeRead] = []
+    warnings: list[str] = []
+    source: str = "basic"
+
+
+class XrefRecordRead(BaseModel):
+    source: str
+    target: str
+    kind: str = "xref"
+
+
+class XrefsRead(BaseModel):
+    artifact_id: str
+    xrefs: list[XrefRecordRead] = []
+    warnings: list[str] = []
+    source: str = "basic"
+
+
+class SettingsRead(BaseModel):
+    app_name: str
+    version: str | None = None
+    workspace_root: str
+    database_url: str
+    api_base_url: str
+    llm_provider: str
+    llm_model: str
+    llm_base_url: str
+    log_level: str
+    available_tools: dict[str, bool]
+    ghidra_enabled: bool = False
+    ghidra_home: str | None = None
+    ghidra_configured: bool = False
 
 
 class ProjectRead(BaseModel):
@@ -332,4 +431,175 @@ class ProjectRead(BaseModel):
     created_at: datetime
     updated_at: datetime
     authorization_scope: str
+
+
+# ---------------------------------------------------------------------------
+# Patch diff
+# ---------------------------------------------------------------------------
+
+DiffStatus = Literal["created", "running", "completed", "failed"]
+DiffChangeType = Literal["added", "removed", "modified", "renamed", "unchanged"]
+
+
+class ChangedFunctionRead(BaseModel):
+    old_function_id: str | None = None
+    new_function_id: str | None = None
+    old_name: str
+    new_name: str
+    old_address: str
+    new_address: str
+    similarity_score: float
+    change_type: DiffChangeType
+    old_risk_score: int
+    new_risk_score: int
+    risk_delta: int
+    changed_calls: list[str] = []
+    changed_strings: list[str] = []
+    old_decompiled_preview: str | None = None
+    new_decompiled_preview: str | None = None
+    evidence: list[str] = []
+    root_cause_candidate_score: float = 0.0
+
+
+class PatchDiffCreate(BaseModel):
+    old_artifact_id: str
+    new_artifact_id: str
+
+
+class PatchDiffRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    old_artifact_id: str
+    new_artifact_id: str
+    status: DiffStatus
+    changed_function_count: int
+    added_function_count: int
+    removed_function_count: int
+    unchanged_function_count: int
+    changed_functions: list[dict[str, object]] = []
+    changed_strings: list[str] = []
+    added_strings: list[str] = []
+    removed_strings: list[str] = []
+    changed_imports: list[str] = []
+    added_imports: list[str] = []
+    removed_imports: list[str] = []
+    risk_delta: int
+    root_cause_candidates: list[dict[str, object]] = []
+    summary: str
+    llm_note_id: str | None = None
+    report_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PatchDiffCollectionRead(BaseModel):
+    items: list[PatchDiffRead]
+    warnings: list[str] = []
+
+
+# ---------------------------------------------------------------------------
+# Chat persistence (Phase 16)
+# ---------------------------------------------------------------------------
+
+
+class ResearchThreadCreate(BaseModel):
+    title: str | None = None
+    active_artifact_id: str | None = None
+
+
+class ResearchThreadRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    status: str
+    active_artifact_id: str | None = None
+    active_diff_id: str | None = None
+    active_report_id: str | None = None
+    active_agent_plan_id: str | None = None
+    summary: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    message_count: int = 0
+
+
+class ResearchThreadUpdate(BaseModel):
+    title: str | None = None
+    summary: str | None = None
+    active_artifact_id: str | None = None
+    active_diff_id: str | None = None
+    active_report_id: str | None = None
+    active_agent_plan_id: str | None = None
+
+
+class ChatMessageCreate(BaseModel):
+    role: str
+    kind: str
+    content: str = ""
+    structured_data: dict[str, object] | None = None
+    linked_object_type: str | None = None
+    linked_object_id: str | None = None
+
+
+class ChatMessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    thread_id: str
+    role: str
+    kind: str
+    content: str
+    structured_data: dict[str, object] | None = None
+    linked_object_type: str | None = None
+    linked_object_id: str | None = None
+    created_at: datetime
+
+
+class ToolExecutionRecordCreate(BaseModel):
+    tool_name: str
+    input: dict[str, object] = {}
+    message_id: str | None = None
+    approval_required: bool = False
+
+
+class ToolExecutionRecordRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    thread_id: str
+    message_id: str | None = None
+    tool_name: str
+    status: str
+    approval_required: bool
+    input: dict[str, object] = {}
+    output: dict[str, object] | None = None
+    error: str | None = None
+    linked_object_type: str | None = None
+    linked_object_id: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ToolExecutionRecordUpdate(BaseModel):
+    status: str | None = None
+    output: dict[str, object] | None = None
+    error: str | None = None
+    linked_object_type: str | None = None
+    linked_object_id: str | None = None
+    message_id: str | None = None
+
+
+class ThreadAppendRequest(BaseModel):
+    messages: list[ChatMessageCreate]
+
+
+class LocalThreadImportRequest(BaseModel):
+    threads: list[dict[str, object]]
+
+
+class PatchDiffFunctionsRead(BaseModel):
+    diff_id: str
+    items: list[ChangedFunctionRead]
+    warnings: list[str] = []
 

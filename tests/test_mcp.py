@@ -150,12 +150,17 @@ def test_mcp_tool_registry_and_metadata() -> None:
     tools = mcp_server.list_tools()
     names = [tool["name"] for tool in tools]
 
-    assert len(tools) >= 13
+    assert len(tools) >= 16
     assert "cancer_project_list" in names
     assert "cancer_artifact_ingest" in names
     assert "cancer_generate_report" in names
+    assert "cancer_ghidra_check" in names
+    assert "cancer_ghidra_analyze" in names
+    assert "cancer_get_decompiled_function" in names
     assert any(tool["annotations"]["approvalRequired"] for tool in tools if tool["name"] == "cancer_generate_report")
     assert any(tool["annotations"]["readOnlyHint"] for tool in tools if tool["name"] == "cancer_project_list")
+    assert any(tool["annotations"]["readOnlyHint"] for tool in tools if tool["name"] == "cancer_ghidra_check")
+    assert any(tool["annotations"]["approvalRequired"] for tool in tools if tool["name"] == "cancer_ghidra_analyze")
 
 
 def test_mcp_jsonrpc_dispatch_and_blocking(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -177,6 +182,9 @@ def test_mcp_jsonrpc_dispatch_and_blocking(tmp_path: Path, monkeypatch: pytest.M
     explain_crash_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "cancer_explain_crash", "arguments": {"crash_id": crash.id}}})
     report_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "cancer_generate_report", "arguments": {"artifact_id": artifact.id}}})
     blocked_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "cancer_exploit_target", "arguments": {}}})
+    ghidra_check_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "cancer_ghidra_check", "arguments": {}}})
+    ghidra_analyze_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "cancer_ghidra_analyze", "arguments": {}}})
+    decompiled_response = mcp_server.handle_jsonrpc_message({"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "cancer_get_decompiled_function", "arguments": {}}})
 
     assert project_response["result"]["ok"] is True
     assert profile_response["result"]["ok"] is True
@@ -187,8 +195,13 @@ def test_mcp_jsonrpc_dispatch_and_blocking(tmp_path: Path, monkeypatch: pytest.M
     assert report_response["result"]["approval_required"] is True
     assert blocked_response["result"]["blocked"] is True
     assert "unsupported" in blocked_response["result"]["reason"].lower()
+    assert ghidra_check_response["result"]["ok"] is True
+    assert ghidra_check_response["result"]["tool"] == "cancer_ghidra_check"
+    assert ghidra_analyze_response["result"]["blocked"] is True
+    assert ghidra_analyze_response["result"]["approval_required"] is True
+    assert decompiled_response["result"]["blocked"] is True
 
-    for response in (project_response, profile_response, explain_artifact_response, crash_response, explain_crash_response, report_response, blocked_response):
+    for response in (project_response, profile_response, explain_artifact_response, crash_response, explain_crash_response, report_response, blocked_response, ghidra_check_response, ghidra_analyze_response, decompiled_response):
         assert "ok" in response["result"] or response["result"].get("blocked") is True
         if "result" in response and not response["result"].get("blocked"):
             assert "tool" in response["result"]

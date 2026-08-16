@@ -18,7 +18,7 @@ def get_engine(settings: Settings) -> object:
 def init_database(settings: Settings) -> None:
     settings.cancer_dir.mkdir(parents=True, exist_ok=True)
     engine = get_engine(settings)
-    SQLModel.metadata.create_all(engine)
+    SQLModel.metadata.create_all(engine, checkfirst=True)
 
 
 @contextmanager

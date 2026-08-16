@@ -5,7 +5,7 @@ import re
 import shutil
 import subprocess
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import delete
@@ -15,6 +15,7 @@ from cancer.core.analysis import get_analysis, run_analysis
 from cancer.core.artifacts import get_artifact
 from cancer.core.config import Settings
 from cancer.core.database import load_project, session_for
+from cancer.core.ghidra import GhidraFunctionCandidate, load_exports
 from cancer.core.models import AnalysisResult, Artifact, Function
 from cancer.core.paths import cancer_record_path
 
@@ -81,6 +82,15 @@ class FunctionCandidate:
     size_bytes: int
     calls: list[str]
     referenced_strings: list[str]
+    source: str = "basic"
+    callers: list[str] = field(default_factory=list)
+    callees: list[str] = field(default_factory=list)
+    xrefs_from: list[str] = field(default_factory=list)
+    xrefs_to: list[str] = field(default_factory=list)
+    decompiled_path: str | None = None
+    decompiled_preview: str | None = None
+    ghidra_status: str = "not_run"
+    ghidra_warnings: list[str] = field(default_factory=list)
 
 
 def _unique_preserve_order(values: list[str]) -> list[str]:
@@ -161,7 +171,7 @@ def _coerce_int(value: object, default: int = 0) -> int:
         return default
 
 
-def _candidate_from_mapping(mapping: dict[str, object]) -> FunctionCandidate | None:
+def _candidate_from_mapping(mapping: dict[str, object], source: str = "basic") -> FunctionCandidate | None:
     name = str(mapping.get("name") or mapping.get("sym") or mapping.get("function") or mapping.get("signature") or "").strip()
     address = str(
         mapping.get("address")
@@ -189,10 +199,19 @@ def _candidate_from_mapping(mapping: dict[str, object]) -> FunctionCandidate | N
         size_bytes=size_bytes,
         calls=_unique_preserve_order(calls),
         referenced_strings=_unique_preserve_order(referenced_strings),
+        source=source,
+        callers=_normalize_string_list(mapping.get("callers") or []),
+        callees=_normalize_string_list(mapping.get("callees") or mapping.get("calls") or []),
+        xrefs_from=_normalize_string_list(mapping.get("xrefs_from") or []),
+        xrefs_to=_normalize_string_list(mapping.get("xrefs_to") or []),
+        decompiled_path=str(mapping.get("decompiled_path") or "").strip() or None,
+        decompiled_preview=str(mapping.get("decompiled_preview") or "").strip() or None,
+        ghidra_status=str(mapping.get("ghidra_status") or "not_run"),
+        ghidra_warnings=_normalize_string_list(mapping.get("ghidra_warnings") or mapping.get("warnings") or []),
     )
 
 
-def _parse_json_candidates(output: str) -> list[FunctionCandidate]:
+def _parse_json_candidates(output: str, source: str = "basic") -> list[FunctionCandidate]:
     try:
         payload = json.loads(output)
     except json.JSONDecodeError:
@@ -210,13 +229,13 @@ def _parse_json_candidates(output: str) -> list[FunctionCandidate]:
     candidates: list[FunctionCandidate] = []
     for item in payload:
         if isinstance(item, dict):
-            candidate = _candidate_from_mapping(item)
+            candidate = _candidate_from_mapping(item, source=source)
             if candidate is not None:
                 candidates.append(candidate)
     return candidates
 
 
-def _parse_text_candidates(output: str) -> list[FunctionCandidate]:
+def _parse_text_candidates(output: str, source: str = "basic") -> list[FunctionCandidate]:
     candidates: list[FunctionCandidate] = []
     for line in output.splitlines():
         stripped = line.strip()
@@ -238,19 +257,20 @@ def _parse_text_candidates(output: str) -> list[FunctionCandidate]:
                 size_bytes=size_bytes,
                 calls=[],
                 referenced_strings=[],
+                source=source,
             )
         )
     return candidates
 
 
-def _parse_functions_from_output(output: str | None) -> list[FunctionCandidate]:
+def _parse_functions_from_output(output: str | None, source: str = "basic") -> list[FunctionCandidate]:
     if not output:
         return []
 
-    candidates = _parse_json_candidates(output)
+    candidates = _parse_json_candidates(output, source=source)
     if candidates:
         return candidates
-    return _parse_text_candidates(output)
+    return _parse_text_candidates(output, source=source)
 
 
 def _extract_with_rabin2(path: Path) -> tuple[list[FunctionCandidate], list[str]]:
@@ -262,7 +282,7 @@ def _extract_with_rabin2(path: Path) -> tuple[list[FunctionCandidate], list[str]
         if output is None:
             warnings.append(f"rabin2 {' '.join(args)} unavailable")
             continue
-        parsed = _parse_functions_from_output(output)
+        parsed = _parse_functions_from_output(output, source="rabin2")
         candidates.extend(parsed)
         if candidates:
             break
@@ -294,6 +314,7 @@ def _extract_with_readelf(path: Path) -> tuple[list[FunctionCandidate], list[str
                 size_bytes=_coerce_int(size_token),
                 calls=[],
                 referenced_strings=[],
+                source="basic",
             )
         )
 
@@ -325,6 +346,7 @@ def _extract_with_objdump(path: Path) -> tuple[list[FunctionCandidate], list[str
                 size_bytes=size_bytes,
                 calls=[],
                 referenced_strings=[],
+                source="basic",
             )
         )
 
@@ -349,15 +371,38 @@ def _extract_with_r2pipe(path: Path) -> tuple[list[FunctionCandidate], list[str]
     if isinstance(output, list):
         for item in output:
             if isinstance(item, dict):
-                candidate = _candidate_from_mapping(item)
+                candidate = _candidate_from_mapping(item, source="rabin2")
                 if candidate is not None:
                     candidates.append(candidate)
 
     return candidates, warnings
 
 
-def _extract_with_ghidra_placeholder(path: Path) -> tuple[list[FunctionCandidate], list[str]]:
-    return [], ["Ghidra Headless adapter not configured"]
+def _extract_with_ghidra_exports(settings: Settings, artifact_id: str) -> tuple[list[FunctionCandidate], list[str]]:
+    bundle = load_exports(settings, artifact_id)
+    candidates = [
+        FunctionCandidate(
+            name=item.name,
+            address=item.address,
+            size_bytes=item.size_bytes,
+            calls=_unique_preserve_order(item.calls),
+            referenced_strings=_unique_preserve_order(item.referenced_strings),
+            source=item.source,
+            callers=_unique_preserve_order(item.callers),
+            callees=_unique_preserve_order(item.callees),
+            xrefs_from=_unique_preserve_order(item.xrefs_from),
+            xrefs_to=_unique_preserve_order(item.xrefs_to),
+            decompiled_path=item.decompiled_path,
+            decompiled_preview=item.decompiled_preview,
+            ghidra_status=item.ghidra_status,
+            ghidra_warnings=_unique_preserve_order(item.ghidra_warnings),
+        )
+        for item in bundle.functions
+    ]
+    warnings = list(bundle.warnings)
+    if bundle.functions:
+        warnings.append(f"Loaded {len(bundle.functions)} Ghidra function export(s)")
+    return candidates, warnings
 
 
 def _infer_referenced_strings(function_name: str, analysis_strings: list[str], existing: list[str]) -> list[str]:
@@ -431,6 +476,39 @@ def _persist_functions(settings: Settings, artifact_id: str, functions: list[Fun
         session.commit()
 
 
+def _load_existing_functions(settings: Settings, artifact_id: str) -> dict[str, Function]:
+    with session_for(settings) as session:
+        statement = select(Function).where(Function.artifact_id == artifact_id)
+        return {function.address.lower(): function for function in session.exec(statement).all()}
+
+
+def _merge_function_candidate(candidate: FunctionCandidate, existing: Function | None) -> FunctionCandidate:
+    if existing is None:
+        return candidate
+
+    source = candidate.source
+    if existing.source != "basic" and candidate.source == "basic":
+        source = existing.source
+
+    merged_warnings = _unique_preserve_order([*existing.ghidra_warnings, *candidate.ghidra_warnings])
+    return FunctionCandidate(
+        name=candidate.name,
+        address=candidate.address,
+        size_bytes=max(candidate.size_bytes, existing.size_bytes),
+        calls=_unique_preserve_order([*existing.calls, *candidate.calls]),
+        referenced_strings=_unique_preserve_order([*existing.referenced_strings, *candidate.referenced_strings]),
+        source=source,
+        callers=_unique_preserve_order([*existing.callers, *candidate.callers]),
+        callees=_unique_preserve_order([*existing.callees, *candidate.callees]),
+        xrefs_from=_unique_preserve_order([*existing.xrefs_from, *candidate.xrefs_from]),
+        xrefs_to=_unique_preserve_order([*existing.xrefs_to, *candidate.xrefs_to]),
+        decompiled_path=candidate.decompiled_path or existing.decompiled_path,
+        decompiled_preview=candidate.decompiled_preview or existing.decompiled_preview,
+        ghidra_status=candidate.ghidra_status if candidate.ghidra_status != "not_run" else existing.ghidra_status,
+        ghidra_warnings=merged_warnings,
+    )
+
+
 def extract_functions(settings: Settings, artifact_id: str) -> FunctionExtractionResult:
     artifact, analysis = _load_artifact_and_analysis(settings, artifact_id)
     artifact_path = _artifact_path(settings, artifact)
@@ -440,35 +518,58 @@ def extract_functions(settings: Settings, artifact_id: str) -> FunctionExtractio
     warnings: list[str] = []
     candidates: list[FunctionCandidate] = []
 
-    for extractor in (_extract_with_rabin2, _extract_with_r2pipe, _extract_with_readelf, _extract_with_objdump, _extract_with_ghidra_placeholder):
+    for extractor in (_extract_with_rabin2, _extract_with_r2pipe, _extract_with_readelf, _extract_with_objdump):
         extracted, extractor_warnings = extractor(artifact_path)
         warnings.extend(extractor_warnings)
         candidates.extend(extracted)
         if candidates:
             break
 
+    ghidra_candidates, ghidra_warnings = _extract_with_ghidra_exports(settings, artifact.id)
+    if ghidra_candidates:
+        warnings.extend(ghidra_warnings)
+        candidates.extend(ghidra_candidates)
+    elif ghidra_warnings:
+        warnings.extend(ghidra_warnings)
+
     if not candidates:
         warnings.append("No function extraction data was available")
 
-    unique_candidates: list[FunctionCandidate] = []
-    seen: set[tuple[str, str]] = set()
+    unique_candidates: dict[str, FunctionCandidate] = {}
     for candidate in candidates:
-        dedupe_key = (candidate.address, candidate.name)
-        if dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
+        existing_candidate = unique_candidates.get(candidate.address.lower())
+        if existing_candidate is not None:
+            candidate = _merge_function_candidate(existing_candidate, candidate)
+        unique_candidates[candidate.address.lower()] = candidate
+
+    existing_functions = _load_existing_functions(settings, artifact.id)
+
+    merged_candidates: list[FunctionCandidate] = []
+    for candidate in unique_candidates.values():
         referenced_strings = _infer_referenced_strings(candidate.name, analysis.strings, candidate.referenced_strings)
+        source = candidate.source
+        if candidate.decompiled_path or candidate.decompiled_preview or candidate.ghidra_status != "not_run" or candidate.ghidra_warnings:
+            source = "ghidra"
         candidate = FunctionCandidate(
             name=candidate.name,
             address=candidate.address,
             size_bytes=candidate.size_bytes,
             calls=_unique_preserve_order(candidate.calls),
             referenced_strings=referenced_strings,
+            source=source,
+            callers=_unique_preserve_order(candidate.callers),
+            callees=_unique_preserve_order(candidate.callees),
+            xrefs_from=_unique_preserve_order(candidate.xrefs_from),
+            xrefs_to=_unique_preserve_order(candidate.xrefs_to),
+            decompiled_path=candidate.decompiled_path,
+            decompiled_preview=candidate.decompiled_preview,
+            ghidra_status=candidate.ghidra_status,
+            ghidra_warnings=_unique_preserve_order(candidate.ghidra_warnings),
         )
-        unique_candidates.append(candidate)
+        merged_candidates.append(_merge_function_candidate(candidate, existing_functions.get(candidate.address.lower())))
 
     functions: list[Function] = []
-    for candidate in unique_candidates:
+    for candidate in merged_candidates:
         risk_score, indicators = _score_function(candidate, analysis)
         functions.append(
             Function(
@@ -481,6 +582,15 @@ def extract_functions(settings: Settings, artifact_id: str) -> FunctionExtractio
                 referenced_strings=candidate.referenced_strings,
                 suspicious_indicators=indicators,
                 risk_score=risk_score,
+                source=candidate.source,
+                decompiled_path=candidate.decompiled_path,
+                decompiled_preview=candidate.decompiled_preview,
+                callers=candidate.callers,
+                callees=candidate.callees,
+                xrefs_from=candidate.xrefs_from,
+                xrefs_to=candidate.xrefs_to,
+                ghidra_status=candidate.ghidra_status,
+                ghidra_warnings=candidate.ghidra_warnings,
             )
         )
 

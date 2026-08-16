@@ -12,6 +12,23 @@ cancer mcp serve
 
 The server speaks JSON-RPC over stdio and publishes the Cancer tools required by the Phase 10 plan.
 
+## Response shape
+
+Cancer MCP tools return a structured payload:
+
+```json
+{
+  "ok": true,
+  "tool": "cancer_project_list",
+  "approval_required": false,
+  "data": {},
+  "warnings": [],
+  "safe_next_steps": []
+}
+```
+
+Blocked/unsupported requests include `blocked: true` and a clear `reason` field.
+
 ## Client configuration example
 
 Example configuration for an MCP-compatible client that launches Cancer locally:
@@ -34,6 +51,8 @@ If your client does not support `cwd`, start the client from the workspace root 
 
 Read-only tools are marked with `readOnlyHint` in tool metadata.
 
+The Ghidra read-only tools are `cancer_ghidra_check` and `cancer_get_decompiled_function`.
+
 Approval-required tools are marked with `approvalRequired` in tool metadata:
 
 - `cancer_artifact_ingest`
@@ -41,6 +60,7 @@ Approval-required tools are marked with `approvalRequired` in tool metadata:
 - `cancer_generate_harness`
 - `cancer_create_fuzz_campaign`
 - `cancer_generate_report`
+- `cancer_ghidra_analyze`
 
 ## Exposed tools
 
@@ -51,6 +71,9 @@ Approval-required tools are marked with `approvalRequired` in tool metadata:
 - `cancer_list_functions`
 - `cancer_explain_artifact`
 - `cancer_explain_function`
+- `cancer_ghidra_check`
+- `cancer_ghidra_analyze`
+- `cancer_get_decompiled_function`
 - `cancer_generate_harness`
 - `cancer_create_fuzz_campaign`
 - `cancer_get_fuzz_status`

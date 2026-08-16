@@ -37,6 +37,11 @@ Open the home page in the browser and use the links for Artifacts, Analysis, Fun
 
 Run the server with `cancer mcp serve` from the workspace root and point your MCP client at that command.
 
+## Demo quick start
+
+Build the toy target under `examples/demo-target/`, then run `python examples/demo-workflow/run_demo.py`.
+Use `--dry-run` if you only want to preview the commands.
+
 ## Agent quick start
 
 Create a transparent plan with `cancer agent plan --artifact <artifact-id>`, inspect it with `cancer agent show <plan-id>`, and approve gated steps explicitly.
@@ -62,3 +67,5 @@ Some features use optional local tools when available:
 - `afl-fuzz`
 
 Cancer falls back to safe degraded behavior when optional tools are missing.
+
+For the demo workflow, AFL++ is optional and the workflow uses mock explanation mode when no LLM API key is configured.

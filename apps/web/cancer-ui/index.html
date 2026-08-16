@@ -1,113 +1,12 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Cancer</title>
-    <link rel="stylesheet" href="/ui/style.css" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cancer UI</title>
   </head>
-  <body>
-    <main class="page-shell">
-      <section class="hero">
-        <p class="eyebrow">AI-assisted binary research</p>
-        <h1>♋ Cancer</h1>
-        <p class="lede">
-          Lightweight, local-first tooling for evidence-backed binary analysis,
-          harness generation, fuzzing, crash triage, and reporting.
-        </p>
-        <div class="hero-actions">
-          <a href="/">Dashboard</a>
-          <a href="/ui/artifacts/">Artifacts</a>
-          <a href="/ui/analysis/">Analysis</a>
-          <a href="/ui/functions/">Functions</a>
-          <a href="/ui/harnesses/">Harnesses</a>
-          <a href="/ui/fuzz/">Fuzz</a>
-          <a href="/ui/crashes/">Crashes</a>
-          <a href="/ui/reports/">Reports</a>
-          <a href="/ui/mcp/">MCP</a>
-          <a href="/health">API health</a>
-          <a href="/ui/style.css">UI assets</a>
-          <a href="/ui/agents/">Agent mode</a>
-        </div>
-      </section>
-
-      <section class="status-grid">
-        <article>
-          <h2>Workspace</h2>
-          <p>Creates a `.cancer/` workspace with SQLite-backed metadata.</p>
-        </article>
-        <article>
-          <h2>Artifacts</h2>
-          <p>
-            Ingest binaries, inspect stored metadata, and browse the workspace
-            artifact catalog.
-          </p>
-          <p><a href="/ui/artifacts/">Open artifact pages</a></p>
-        </article>
-        <article>
-          <h2>Analysis</h2>
-          <p>Review static analysis, imports, strings, and hardening signals.</p>
-          <p><a href="/ui/analysis/">Open analysis pages</a></p>
-        </article>
-        <article>
-          <h2>Functions</h2>
-          <p>Inspect extracted functions, risk scores, and evidence-first notes.</p>
-          <p><a href="/ui/functions/">Open function explorer</a></p>
-        </article>
-        <article>
-          <h2>Workflow</h2>
-          <p>CLI first today, API and UI ready for the next milestones.</p>
-        </article>
-        <article>
-          <h2>Harnesses</h2>
-          <p>
-            Generate generic fuzzing harness templates for authorized local or
-            lab workflows.
-          </p>
-          <p><a href="/ui/harnesses/">Open harness generator</a></p>
-        </article>
-        <article>
-          <h2>Fuzz campaigns</h2>
-          <p>
-            Start, monitor, and stop local AFL++ campaigns with workspace logs
-            and output directories.
-          </p>
-          <p><a href="/ui/fuzz/">Open fuzz campaigns</a></p>
-        </article>
-        <article>
-          <h2>Crash triage</h2>
-          <p>
-            Import crash and hang candidates from fuzz output, deduplicate them,
-            and open evidence-first explanations.
-          </p>
-          <p><a href="/ui/crashes/">Open crash triage</a></p>
-        </article>
-        <article>
-          <h2>Reports</h2>
-          <p>
-            Generate evidence-first Markdown reports from artifacts, crashes,
-            or findings and review them in the browser.
-          </p>
-          <p><a href="/ui/reports/">Open reports</a></p>
-        </article>
-        <article>
-          <h2>MCP</h2>
-          <p>Use the MCP bridge for AI clients and local tool integrations.</p>
-          <p><a href="/ui/mcp/">Open MCP docs</a></p>
-        </article>
-        <article>
-          <h2>Agent mode</h2>
-          <p>
-            Plan and execute conservative defensive workflows with visible step
-            logs and approval gates.
-          </p>
-          <p><a href="/ui/agents/">Open agent mode</a></p>
-        </article>
-        <article>
-          <h2>Safety</h2>
-          <p>Evidence-first by default, with defensive guardrails in the plan.</p>
-        </article>
-      </section>
-    </main>
+  <body class="bg-bg-primary text-text-primary">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -5,7 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from apps.api.deps import get_settings
 from cancer.core.config import Settings
 from cancer.core.functions import extract_functions, get_function, list_functions
-from cancer.core.schemas import FunctionCollectionRead, FunctionRead
+from cancer.core.ghidra import read_decompiled_function
+from cancer.core.schemas import FunctionCollectionRead, FunctionDecompiledRead, FunctionRead
 
 router = APIRouter(tags=["functions"])
 
@@ -49,3 +50,14 @@ def get_function_route(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Function not found: {function_id}")
 
     return function
+
+
+@router.get("/functions/{function_id}/decompiled", response_model=FunctionDecompiledRead)
+def get_function_decompiled_route(
+    function_id: str,
+    settings: Settings = Depends(get_settings),
+) -> FunctionDecompiledRead:
+    payload = read_decompiled_function(settings, function_id)
+    if payload is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Function not found: {function_id}")
+    return FunctionDecompiledRead(**payload)

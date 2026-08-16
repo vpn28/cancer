@@ -375,6 +375,46 @@ def run_campaign(settings: Settings, campaign_id: str, confirm: bool = False) ->
         log_file.write("[Cancer] Starting AFL++ campaign for authorized local fuzzing only.\n")
         log_file.flush()
 
+    # Attempt optional Go runner if enabled; fall back to Python runner silently.
+    from cancer.runner.go_runner import is_runner_enabled, run_job
+    from cancer.runner.jobs import JobConfig, make_job_id
+
+    if is_runner_enabled(settings):
+        logs_dir = _campaign_logs_dir(settings, campaign.id)
+        job_id = make_job_id("fuzz")
+        job_cfg = JobConfig(
+            id=job_id,
+            command=command[0],
+            args=command[1:],
+            working_dir=str(settings.workspace_root),
+            timeout_seconds=campaign.timeout_seconds,
+            log_path=str(logs_dir / "runner.log"),
+            stdout_path=str(logs_dir / "runner_stdout.log"),
+            stderr_path=str(logs_dir / "runner_stderr.log"),
+        )
+        logger.info("fuzz.run campaign_id=%s using Go runner job_id=%s", campaign.id, job_id)
+        # Run the Go runner in a background thread so the campaign record is
+        # immediately visible.  The monitor thread below updates status when done.
+        def _go_runner_thread() -> None:
+            result = run_job(settings, job_cfg)
+            with session_for(settings) as session:
+                statement = select(FuzzCampaign).where(FuzzCampaign.id == campaign_id)
+                stored = session.exec(statement).first()
+                if stored is None or stored.status == "stopped":
+                    return
+                stored.status = "completed" if result.ok else "failed"
+                stored.pid = None
+                stored.updated_at = utc_now()
+                session.add(stored)
+                session.commit()
+
+        campaign.status = "running"
+        campaign.pid = None  # Go runner manages its own process
+        campaign = _persist_campaign(settings, campaign)
+        t = threading.Thread(target=_go_runner_thread, daemon=True)
+        t.start()
+        return campaign
+
     process = _spawn_process(command, settings.workspace_root, log_path)
 
     campaign.pid = process.pid

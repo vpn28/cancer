@@ -46,11 +46,15 @@ The default plan is conservative and deterministic. It will:
 11. List and explain crash evidence if present.
 12. Stop before report generation until approval.
 
+Each step is persisted with status, logs, input, output, and approval state for auditability.
+
 ## Safety model
 
 Agent Mode does not attempt exploit generation, stealth, credential theft, or public target actions. Approval gates remain visible in the CLI, API, and UI so every sensitive step is explicit.
 
 Plans and step logs are stored under the workspace `.cancer/` directory and in SQLite-backed metadata.
+
+Blocked or rejected steps remain visible and do not auto-bypass approval gates.
 
 ## UI
 

@@ -1,0 +1,25 @@
+{
+  "_comment": "Expected suspicious API patterns that Cancer static analysis should detect in demo_parser.",
+  "suspicious_apis": [
+    "memcpy",
+    "memcmp",
+    "malloc",
+    "realloc",
+    "free",
+    "fopen",
+    "fread",
+    "fclose",
+    "snprintf",
+    "strstr",
+    "strcmp",
+    "printf",
+    "puts",
+    "perror"
+  ],
+  "risk_notes": {
+    "memcpy": "Unchecked destination buffer copy — intentionally present for demo.",
+    "fopen": "File-input surface; attacker-controlled path if argv[1] is user-supplied.",
+    "malloc/realloc/free": "Dynamic allocation with error path that exits early."
+  },
+  "notes": "The demo target is intentionally noisy to give Cancer evidence to surface. Not all listed APIs represent real vulnerabilities in the toy program."
+}

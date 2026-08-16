@@ -1,0 +1,19 @@
+{
+  "_comment": "Expected interesting strings that Cancer static analysis should surface from demo_parser.",
+  "interesting_strings": [
+    "Content-Length",
+    "upload",
+    "token",
+    "debug",
+    "/api/demo",
+    "allocator failure",
+    "bad magic",
+    "short input",
+    "length mismatch",
+    "read failure",
+    "fopen",
+    "fread",
+    "local-lab-only"
+  ],
+  "notes": "These strings appear in rodata or as literal constants in the demo_parser binary. Cancer should surface at least the API-related strings (Content-Length, upload, token, /api/demo) as interesting indicators."
+}

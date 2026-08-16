@@ -1,0 +1,42 @@
+{
+  "_comment": "Expected function records that Cancer should extract from demo_parser.",
+  "functions": [
+    {
+      "name": "main",
+      "address": "0x0",
+      "risk_score": 55,
+      "calls": ["fopen", "fclose", "read_all", "parse_demo", "free", "fprintf", "strcmp"],
+      "referenced_strings": ["usage: %s [file|-]\n", "read failure\n"],
+      "suspicious_indicators": ["fopen", "fclose"],
+      "notes": "Entry point. Opens attacker-controlled file path and dispatches to parse_demo."
+    },
+    {
+      "name": "parse_demo",
+      "address": "0x0",
+      "risk_score": 70,
+      "calls": ["memcmp", "printf", "puts", "strstr", "touch_suspicious_patterns"],
+      "referenced_strings": ["version=%u\n", "payload_len=%u\n", "bad magic", "short input", "length mismatch"],
+      "suspicious_indicators": ["memcmp"],
+      "notes": "Core parser. Validates magic header, extracts version and length fields, and dispatches to touch_suspicious_patterns."
+    },
+    {
+      "name": "touch_suspicious_patterns",
+      "address": "0x0",
+      "risk_score": 85,
+      "calls": ["snprintf", "memcpy", "puts"],
+      "referenced_strings": [],
+      "suspicious_indicators": ["memcpy", "snprintf"],
+      "notes": "Contains intentional demo unsafe patterns: snprintf without enforced null-termination and unchecked memcpy. Toy crash path when payload starts with 0x21 0x21."
+    },
+    {
+      "name": "read_all",
+      "address": "0x0",
+      "risk_score": 40,
+      "calls": ["malloc", "realloc", "fread", "free"],
+      "referenced_strings": [],
+      "suspicious_indicators": ["malloc", "realloc", "fread"],
+      "notes": "Reads entire file into a dynamically grown heap buffer. Handles realloc failure by freeing buffer and returning NULL."
+    }
+  ],
+  "notes": "Address fields are 0x0 placeholders. Actual addresses depend on build target and toolchain. Risk scores are illustrative expected values for demo validation."
+}

@@ -1,0 +1,26 @@
+{
+  "_comment": "Expected Cancer evidence-first explanation output for the demo_parser artifact.",
+  "hypothesis": "demo_parser is a toy file-input parser that accepts an attacker-controlled file path, reads arbitrary bytes, and passes them into unsafe copy patterns without enforcing the destination buffer length. The toy crash path (payload starting with 0x21 0x21) demonstrates a controlled divide-by-zero.",
+  "evidence": [
+    "Binary accepts a file path argument via argv[1] — attacker-controlled file-input surface.",
+    "fopen/fread used to read the entire file into a heap buffer without size cap.",
+    "memcpy(buffer, payload, payload_len) copies payload into a 32-byte stack buffer without checking payload_len — unchecked copy present for demo.",
+    "snprintf with a payload pointer that may not be null-terminated when payload_len equals buffer size.",
+    "Interesting strings: Content-Length, upload, token, /api/demo, debug — suggest simulated HTTP/API-like parsing context.",
+    "Custom binary format: CANCER magic header + version byte + length byte + payload bytes."
+  ],
+  "missing_evidence": [
+    "No decompiled function context available without Ghidra or similar tooling.",
+    "No dynamic execution trace to confirm the crash path is reachable with real input.",
+    "No import table available without ELF/PE parsing tooling."
+  ],
+  "confidence": "high — demo target is intentionally constructed with these patterns",
+  "safe_next_steps": [
+    "Generate a file-input harness: cancer harness generate --artifact <id> --type file",
+    "Generate an AFL++ harness: cancer harness generate --artifact <id> --type afl",
+    "Create a local fuzz campaign with seeds/ as the corpus if AFL++ is available.",
+    "Review the touch_suspicious_patterns function for the unchecked memcpy.",
+    "Generate a report: cancer report generate --artifact <id>"
+  ],
+  "mock_mode_note": "This explanation is the deterministic fallback output used when no LLM provider is configured. It is based on static analysis of the demo_parser source."
+}

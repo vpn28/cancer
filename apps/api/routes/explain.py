@@ -5,7 +5,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, status
 from apps.api.deps import get_settings
 from cancer.core.config import Settings
 from cancer.core.schemas import LLMExplanationRequest, LLMNoteRead
-from cancer.llm.explain import explain_artifact, explain_crash, explain_function, list_notes, note_to_read
+from cancer.llm.explain import explain_artifact, explain_crash, explain_diff, explain_function, list_notes, note_to_read
 
 router = APIRouter(prefix="/explain", tags=["explain"])
 
@@ -60,6 +60,20 @@ def explain_crash_route(
 ) -> LLMNoteRead:
     try:
         note = explain_crash(settings, crash_id, prompt_type="crash")
+        return LLMNoteRead(**note_to_read(note))
+    except LookupError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error
+    except (ValueError, RuntimeError, FileNotFoundError) as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+
+
+@router.post("/diff/{diff_id}", response_model=LLMNoteRead)
+def explain_diff_route(
+    diff_id: str,
+    settings: Settings = Depends(get_settings),
+) -> LLMNoteRead:
+    try:
+        note = explain_diff(settings, diff_id)
         return LLMNoteRead(**note_to_read(note))
     except LookupError as error:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from error

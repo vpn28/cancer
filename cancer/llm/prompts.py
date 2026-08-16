@@ -110,6 +110,15 @@ def build_function_context(
             "referenced_strings": _trim_list(function.referenced_strings, 20),
             "suspicious_indicators": _trim_list(function.suspicious_indicators, 20),
             "risk_score": function.risk_score,
+            "source": function.source,
+            "decompiled_path": function.decompiled_path,
+            "decompiled_preview": function.decompiled_preview,
+            "callers": _trim_list(function.callers, 20),
+            "callees": _trim_list(function.callees, 20),
+            "xrefs_from": _trim_list(function.xrefs_from, 20),
+            "xrefs_to": _trim_list(function.xrefs_to, 20),
+            "ghidra_status": function.ghidra_status,
+            "ghidra_warnings": _trim_list(function.ghidra_warnings, 20),
         },
     }
 
@@ -354,6 +363,70 @@ def build_report_messages(
     user_prompt = (
         "Draft evidence-first report section wording from the context below. Use cautious language only, do not claim "
         "confirmed exploitability or RCE without explicit evidence, and return JSON matching the expected report draft schema.\n\n"
+    )
+    user_prompt += json.dumps(context, indent=2, sort_keys=True)
+    return SYSTEM_PROMPT, user_prompt
+
+
+def build_diff_context(
+    old_artifact: Artifact,
+    new_artifact: Artifact,
+    diff: object,  # PatchDiff — avoid circular import
+) -> dict[str, object]:
+    """Build context dict for LLM patch diff explanation."""
+    d = diff  # type: ignore[assignment]
+    top_candidates = sorted(
+        d.root_cause_candidates or [],
+        key=lambda c: float(c.get("root_cause_candidate_score", 0.0)),
+        reverse=True,
+    )[:5]
+    return {
+        "prompt_type": "patch_diff",
+        "safety_note": (
+            "Identify what likely changed. Do NOT generate exploit code, payloads, or attack steps. "
+            "Use cautious language: 'hypothesis', 'evidence suggests', 'requires manual validation'. "
+            "Suggest only safe research actions: review changed function, compare input validation, "
+            "build harness, run local fuzzing, generate report."
+        ),
+        "old_artifact": {
+            "id": old_artifact.id,
+            "filename": old_artifact.filename,
+            "detected_type": old_artifact.detected_type,
+            "sha256": old_artifact.sha256[:16],
+        },
+        "new_artifact": {
+            "id": new_artifact.id,
+            "filename": new_artifact.filename,
+            "detected_type": new_artifact.detected_type,
+            "sha256": new_artifact.sha256[:16],
+        },
+        "diff_summary": {
+            "changed_functions": getattr(d, "changed_function_count", 0),
+            "added_functions": getattr(d, "added_function_count", 0),
+            "removed_functions": getattr(d, "removed_function_count", 0),
+            "risk_delta": getattr(d, "risk_delta", 0),
+            "changed_strings_count": len(getattr(d, "changed_strings", []) or []),
+            "changed_imports_count": len(getattr(d, "changed_imports", []) or []),
+        },
+        "top_root_cause_candidates": top_candidates,
+        "changed_strings_sample": _trim_list(list(getattr(d, "changed_strings", []) or []), 10),
+        "changed_imports_sample": _trim_list(list(getattr(d, "changed_imports", []) or []), 10),
+        "diff_text_summary": getattr(d, "summary", ""),
+    }
+
+
+def build_diff_messages(
+    old_artifact: Artifact,
+    new_artifact: Artifact,
+    diff: object,
+) -> tuple[str, str]:
+    context = build_diff_context(old_artifact, new_artifact, diff)
+    user_prompt = (
+        "You are analyzing a patch diff between two binary versions. "
+        "Identify what likely changed, rank root-cause hypotheses, and suggest safe validation steps. "
+        "Do NOT generate exploit code or claim confirmed exploitability. "
+        "Use language like: 'hypothesis', 'evidence suggests', 'root-cause candidate', 'requires manual validation'. "
+        "Return JSON with exactly: hypothesis, evidence, missing_evidence, confidence, safe_next_steps.\n\n"
     )
     user_prompt += json.dumps(context, indent=2, sort_keys=True)
     return SYSTEM_PROMPT, user_prompt

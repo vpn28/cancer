@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +14,7 @@ from cancer.core.analysis import run_analysis
 from cancer.core.artifacts import ingest_artifact
 from cancer.core.config import Settings
 from cancer.core.functions import extract_functions, list_functions
+from cancer.core.ghidra import ghidra_decompiled_root, ghidra_exports_root
 from cancer.core.workspace import initialize_workspace
 
 
@@ -176,6 +179,101 @@ def test_function_api_and_explain(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     notes_response = client.get(f"/explain/notes/function/{function_id}")
     assert notes_response.status_code == 200
     assert notes_response.json()[0]["rendered_text"].startswith("Hypothesis:")
+
+
+def test_function_api_includes_ghidra_exports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings, artifact = _prepare_workspace(tmp_path, monkeypatch)
+    exports_root = ghidra_exports_root(settings, artifact.id)
+    decompiled_root = ghidra_decompiled_root(settings, artifact.id)
+    decompiled_root.mkdir(parents=True, exist_ok=True)
+
+    (exports_root / "functions.json").parent.mkdir(parents=True, exist_ok=True)
+    (exports_root / "functions.json").write_text(
+        json.dumps(
+            [
+                {
+                    "name": "sym.main",
+                    "address": "0x401000",
+                    "size": 2048,
+                    "calls": ["sym.helper"],
+                    "strings": ["http://example", "/api/secret"],
+                },
+                {
+                    "name": "sym.helper",
+                    "address": "0x401100",
+                    "size": 128,
+                    "calls": [],
+                    "strings": ["debug"],
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (exports_root / "callgraph.json").write_text(
+        json.dumps({"edges": [{"source": "sym.main", "target": "sym.helper"}]}),
+        encoding="utf-8",
+    )
+    (exports_root / "xrefs.json").write_text(
+        json.dumps({"items": [{"source": "sym.main", "target": "0x401100"}]}),
+        encoding="utf-8",
+    )
+    (decompiled_root / "fn_0x401000.c").write_text("int sym_main(void) { return 0; }", encoding="utf-8")
+
+    headless_path = tmp_path / "analyzeHeadless.bat"
+    headless_path.write_text("echo ghidra", encoding="utf-8")
+
+    monkeypatch.setenv("CANCER_WORKSPACE_ROOT", str(settings.workspace_root))
+    monkeypatch.setenv("CANCER_GHIDRA_ENABLED", "true")
+    monkeypatch.setenv("CANCER_GHIDRA_HEADLESS_PATH", str(headless_path))
+    import apps.api.deps as api_deps
+
+    api_deps.get_settings.cache_clear()
+    api_main = importlib.reload(importlib.import_module("apps.api.main"))
+    import cancer.core.ghidra as ghidra_module
+
+    monkeypatch.setattr(
+        ghidra_module.GhidraHeadlessRunner,
+        "analyze",
+        lambda self, current_settings, current_artifact_id: SimpleNamespace(
+            ok=True,
+            warnings=["mock warning"],
+            exports={"functions": ["sym.main"]},
+            command=[str(headless_path)],
+            stdout="ghidra ok",
+            stderr="",
+            log_path=str(tmp_path / "ghidra.log"),
+        ),
+    )
+
+    client = TestClient(api_main.app)
+    status_response = client.get("/ghidra/check")
+    assert status_response.status_code == 200
+    status_payload = status_response.json()
+    assert status_payload["configured"] is True
+    assert status_payload["available"] is True
+
+    analyze_response = client.post(f"/ghidra/analyze/{artifact.id}")
+    assert analyze_response.status_code == 200
+    analyze_payload = analyze_response.json()
+    assert analyze_payload["ok"] is True
+    assert analyze_payload["warnings"] == ["mock warning"]
+
+    list_response = client.get(f"/artifacts/{artifact.id}/functions?sort=risk_desc")
+    assert list_response.status_code == 200
+
+    payload = list_response.json()
+    function_item = next(item for item in payload["items"] if item["name"] == "sym.main")
+    assert function_item["source"] == "ghidra"
+    assert function_item["decompiled_preview"]
+    assert function_item["ghidra_status"] == "completed"
+    assert function_item["callers"] or function_item["callees"]
+    assert function_item["xrefs_from"]
+
+    decompiled_response = client.get(f"/functions/{function_item['id']}/decompiled")
+    assert decompiled_response.status_code == 200
+    decompiled_payload = decompiled_response.json()
+    assert decompiled_payload["decompiled_text"].startswith("int sym_main")
+    assert decompiled_payload["source"] == "ghidra"
 
 
 def test_function_missing_function_returns_clear_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

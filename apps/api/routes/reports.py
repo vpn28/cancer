@@ -18,6 +18,7 @@ def generate_report_route(request: ReportGenerateRequest, settings: Settings = D
             artifact_id=request.artifact_id,
             crash_id=request.crash_id,
             finding_id=request.finding_id,
+            diff_id=request.diff_id,
             report_format=request.format,
         )
         return ReportRead(**report_to_read(settings, report))
